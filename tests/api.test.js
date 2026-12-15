@@ -1,3 +1,5 @@
+const { randomUUID } = require('node:crypto');
+const fixturePassword = randomUUID();
 const request = require('supertest');
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
@@ -18,7 +20,7 @@ beforeAll(async () => {
   await mongoose.connect(process.env.MONGO_URI);
   await Promise.all([User.deleteMany({}), Product.deleteMany({}), Order.deleteMany({})]);
 
-  const hash = await bcrypt.hash('Admin1234', 10);
+  const hash = await bcrypt.hash(fixturePassword, 10);
   await User.create({ nom: 'Admin', email: 'admin@test.com', password: hash, role: 'admin' });
   await User.create({ nom: 'User', email: 'user@test.com', password: hash });
 
@@ -30,8 +32,8 @@ beforeAll(async () => {
   ]);
   product = await Product.findOne({ category: 'beauty' });
 
-  adminToken = await login('admin@test.com', 'Admin1234');
-  userToken = await login('user@test.com', 'Admin1234');
+  adminToken = await login('admin@test.com', fixturePassword);
+  userToken = await login('user@test.com', fixturePassword);
 });
 
 afterAll(async () => {
@@ -105,7 +107,7 @@ describe('Auth', () => {
   test('login returns 200 with a token', async () => {
     const res = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'user@test.com', password: 'Admin1234' });
+      .send({ email: 'user@test.com', password: fixturePassword });
     expect(res.status).toBe(200);
     expect(res.body.token).toBeDefined();
   });
