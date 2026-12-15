@@ -7,9 +7,13 @@ const Product = require('../models/Product');
 const User = require('../models/User');
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'admin@catalogue.com';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Admin1234';
+const { ADMIN_PASSWORD } = process.env;
 
 async function seed() {
+  if (!ADMIN_PASSWORD || ADMIN_PASSWORD.trim().length < 8 || ADMIN_PASSWORD.startsWith('REMPLACER_')) {
+    throw new Error('Configurer ADMIN_PASSWORD avec au moins 8 caractères avant le peuplement.');
+  }
+  const hash = await bcrypt.hash(ADMIN_PASSWORD, 10);
   await mongoose.connect(process.env.MONGO_URI);
   console.log('MongoDB connected');
 
@@ -34,14 +38,13 @@ async function seed() {
 
   // 2. Admin account
   await User.deleteOne({ email: ADMIN_EMAIL });
-  const hash = await bcrypt.hash(ADMIN_PASSWORD, 10);
   await User.create({ nom: 'Admin', email: ADMIN_EMAIL, password: hash, role: 'admin' });
-  console.log(`Admin created: ${ADMIN_EMAIL} / ${ADMIN_PASSWORD}`);
+  console.log('Compte administrateur créé.');
 
   await mongoose.disconnect();
 }
 
 seed().catch((err) => {
-  console.error('Seed failed:', err.message);
+  console.error('Seed failed:', err.message.split(process.env.ADMIN_PASSWORD || '\0').join('[masqué]'));
   process.exit(1);
 });

@@ -8,42 +8,31 @@ exports.create = async (req, res) => {
     wanted.set(productId, (wanted.get(productId) || 0) + quantity);
   }
 
-  // re-read products from the DB: the client never sends prices
-  const products = await Product.find({ _id: { $in: [...wanted.keys()] } });
-  if (products.length !== wanted.size) {
-    return res.status(404).json({ message: 'Produit introuvable' });
-  }
-
-  for (const p of products) {
-    if (p.stock < wanted.get(p.id)) {
-      return res.status(400).json({ message: `Stock insuffisant pour "${p.title}"` });
+  // Toutes les écritures partagent la même session. Une exception annule la commande entière.
+  const order = await Order.db.transaction(async session => {
+    const products = await Product.find({ _id: { $in: [...wanted.keys()] } }).session(session);
+    if (products.length !== wanted.size) {
+      throw Object.assign(new Error('Produit introuvable'), { status: 404 });
     }
-  }
 
-  // atomic stock decrement, with rollback if another order took the stock meanwhile
-  const done = [];
-  for (const p of products) {
-    const qty = wanted.get(p.id);
-    const r = await Product.updateOne(
-      { _id: p._id, stock: { $gte: qty } },
-      { $inc: { stock: -qty } }
-    );
-    if (r.modifiedCount === 0) {
-      for (const d of done) await Product.updateOne({ _id: d.id }, { $inc: { stock: d.qty } });
-      return res.status(400).json({ message: `Stock insuffisant pour "${p.title}"` });
+    const items = [];
+    for (const product of products) {
+      const quantity = wanted.get(product.id);
+      const result = await Product.updateOne(
+        { _id: product._id, stock: { $gte: quantity } },
+        { $inc: { stock: -quantity } },
+        { session }
+      );
+      if (result.modifiedCount !== 1) {
+        throw Object.assign(new Error('Stock insuffisant pour "' + product.title + '"'), { status: 400 });
+      }
+      items.push({ product: product._id, title: product.title, price: product.price, quantity });
     }
-    done.push({ id: p._id, qty });
-  }
 
-  const items = products.map((p) => ({
-    product: p._id,
-    title: p.title,
-    price: p.price,
-    quantity: wanted.get(p.id),
-  }));
-  const total = Math.round(items.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100;
-
-  const order = await Order.create({ user: req.user.id, items, total });
+    const total = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
+    const [created] = await Order.create([{ user: req.user.id, items, total }], { session });
+    return created;
+  });
   res.status(201).json({ order });
 };
 

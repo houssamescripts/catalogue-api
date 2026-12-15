@@ -1,15 +1,19 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const swaggerUi = require('swagger-ui-express');
+const openapi = require('./src/docs/openapi');
 
 const notFound = require('./src/middlewares/notFound');
 const errorHandler = require('./src/middlewares/errorHandler');
 
 const app = express();
 
+if (process.env.NODE_ENV !== 'test') app.use(require('./src/middlewares/requestLogger'));
 app.use(helmet());
 app.use(cors({
   origin: process.env.CLIENT_URL,
+  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
@@ -21,6 +25,14 @@ app.use('/api/v1/products', require('./src/routes/productRoutes'));
 app.use('/api/v1/auth', require('./src/routes/authRoutes'));
 app.use('/api/v1/users', require('./src/routes/userRoutes'));
 app.use('/api/v1/orders', require('./src/routes/orderRoutes'));
+
+// Documentation interactive et contrat OpenAPI au format JSON.
+app.get('/api-docs.json', (req, res) => res.json(openapi));
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(null, {
+  customSiteTitle: 'Catalogue Produits | API',
+  swaggerOptions: { url: '/api-docs.json', validatorUrl: null, persistAuthorization: false },
+}));
+
 app.use(notFound);
 app.use(errorHandler);
 
