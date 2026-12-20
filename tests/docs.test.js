@@ -34,3 +34,14 @@ test('OpenAPI décrit les routes publiques et les routes protégées de la parti
   expect(body.paths['/users'].get.security).toEqual([{ bearerAuth: [] }]);
   expect(body.paths['/orders'].post.responses['201']).toBeDefined();
 });
+
+test('CORS autorise la restauration PATCH depuis React', async () => {
+  const origin = process.env.CLIENT_URL || 'http://localhost:5173';
+  const response = await request(app).options('/api/v1/products/000000000000000000000001/restore')
+    .set('Origin', origin)
+    .set('Access-Control-Request-Method', 'PATCH')
+    .set('Access-Control-Request-Headers', 'authorization')
+    .expect(204);
+  expect(response.headers['access-control-allow-methods'].split(',')).toContain('PATCH');
+  expect(response.headers['access-control-allow-headers'].toLowerCase()).toContain('authorization');
+});

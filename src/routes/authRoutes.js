@@ -21,9 +21,9 @@ router.post('/logout', wrap(logout));
 router.post(
   '/register',
   [
-    body('nom').trim().notEmpty().withMessage('Nom obligatoire'),
-    body('email').isEmail().withMessage('Email invalide'),
-    body('password').isLength({ min: 8 }).withMessage('8 caractères minimum'),
+    body('nom').isString().bail().trim().notEmpty().withMessage('Nom obligatoire'),
+    body('email').isString().bail().isEmail().withMessage('Email invalide'),
+    body('password').isString().bail().isLength({ min: 8 }).withMessage('8 caractères minimum'),
   ],
   validate,
   wrap(register)
@@ -32,7 +32,7 @@ router.post(
 router.post(
   '/login',
   loginLimiter,
-  [body('email').isEmail(), body('password').notEmpty()],
+  [body('email').isString().bail().isEmail(), body('password').isString().bail().notEmpty()],
   validate,
   wrap(login)
 );

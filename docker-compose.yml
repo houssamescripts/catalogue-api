@@ -1,3 +1,4 @@
+name: catalogue-full
 services:
   mongo:
     image: mongo:8
@@ -20,18 +21,48 @@ services:
       interval: 5s
       timeout: 10s
       retries: 20
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: catalogue
+      POSTGRES_DB: catalogue_sql
+      POSTGRES_PASSWORD: ${DOCKER_POSTGRES_PASSWORD:?Configurer DOCKER_POSTGRES_PASSWORD dans .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5434:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "catalogue", "-d", "catalogue_sql"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
   api:
     build: .
     depends_on:
       mongo:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:3001:3000"
+      - "127.0.0.1:3100:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/v1/health')
+          .then(r => process.exit(r.ok ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      retries: 15
     environment:
       NODE_ENV: production
       PORT: 3000
       CLIENT_URL: ${CLIENT_URL:-http://localhost:5173}
-      JWT_SECRET: ${JWT_SECRET:?Configurer JWT_SECRET dans .env}
+      JWT_SECRET: ${DOCKER_JWT_SECRET:?Configurer DOCKER_JWT_SECRET dans .env}
       MONGO_URI: mongodb://mongo:27017/catalogue?replicaSet=rs0
 volumes:
   mongo_data:
+  postgres_data:

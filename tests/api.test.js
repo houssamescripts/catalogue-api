@@ -8,36 +8,51 @@ const User = require('../src/models/User');
 const Product = require('../src/models/Product');
 const Order = require('../src/models/Order');
 
-let adminToken, userToken, product;
+// Un identifiant par exécution pour préserver les données des autres tests.
+const run = randomUUID();
+const phones = 'phones-' + run;
+const beauty = 'beauty-' + run;
+const emailFor = name => name + '-' + run + '@example.com';
+let adminToken, userToken, product, initialCount;
 
 const login = async (email, password) =>
   (await request(app).post('/api/v1/auth/login').send({ email, password })).body.token;
 
 beforeAll(async () => {
-  if (!process.env.MONGO_URI.includes('test')) {
-    throw new Error('Refusing to run tests on a non-test database');
+  const uri = process.env.MONGO_URI_TEST;
+  if (!uri || new URL(uri).pathname !== '/catalogue_test') {
+    throw new Error('MONGO_URI_TEST doit cibler catalogue_test.');
   }
-  await mongoose.connect(process.env.MONGO_URI);
-  await Promise.all([User.deleteMany({}), Product.deleteMany({}), Order.deleteMany({})]);
+  process.env.JWT_SECRET = randomUUID();
+  await mongoose.connect(uri, { dbName: 'catalogue_test', serverSelectionTimeoutMS: 10000 });
+  initialCount = await Product.countDocuments({ deletedAt: null });
 
   const hash = await bcrypt.hash(fixturePassword, 10);
-  await User.create({ nom: 'Admin', email: 'admin@test.com', password: hash, role: 'admin' });
-  await User.create({ nom: 'User', email: 'user@test.com', password: hash });
+  await User.create({ nom: 'Admin', email: emailFor('admin'), password: hash, role: 'admin' });
+  await User.create({ nom: 'User', email: emailFor('user'), password: hash });
 
   await Product.insertMany([
     ...Array.from({ length: 15 }, (_, i) => ({
-      title: `Phone ${i}`, category: 'smartphones', price: 100 + i, stock: 10, rating: 4,
+      title: `Phone ${i}`, category: phones, price: 100 + i, stock: 10, rating: 4,
     })),
-    { title: 'Lipstick', category: 'beauty', price: 9.5, stock: 3, rating: 5 },
+    { title: 'Lipstick', category: beauty, price: 9.5, stock: 3, rating: 5 },
   ]);
-  product = await Product.findOne({ category: 'beauty' });
+  product = await Product.findOne({ category: beauty });
 
-  adminToken = await login('admin@test.com', fixturePassword);
-  userToken = await login('user@test.com', fixturePassword);
+  adminToken = await login(emailFor('admin'), fixturePassword);
+  userToken = await login(emailFor('user'), fixturePassword);
 });
 
 afterAll(async () => {
-  await mongoose.connection.close();
+  try {
+    if (mongoose.connection.readyState === 1 && mongoose.connection.name === 'catalogue_test') {
+      if (product) await Order.deleteMany({ 'items.product': product._id });
+      await Product.deleteMany({ category: { $in: [phones, beauty] } });
+      await User.deleteMany({ email: { $in: ['admin', 'user', 'new', 'other'].map(emailFor) } });
+    }
+  } finally {
+    await mongoose.disconnect();
+  }
 });
 
 describe('Products (public)', () => {
@@ -46,7 +61,7 @@ describe('Products (public)', () => {
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('data');
     expect(res.body).toHaveProperty('page');
-    expect(res.body).toHaveProperty('total', 16);
+    expect(res.body).toHaveProperty('total', initialCount + 16);
     expect(res.body).toHaveProperty('pages');
   });
 
@@ -58,10 +73,10 @@ describe('Products (public)', () => {
   });
 
   test('GET /products filters by category', async () => {
-    const res = await request(app).get('/api/v1/products?category=beauty');
+    const res = await request(app).get('/api/v1/products?category=' + beauty);
     expect(res.status).toBe(200);
     expect(res.body.data).toHaveLength(1);
-    expect(res.body.data[0].category).toBe('beauty');
+    expect(res.body.data[0].category).toBe(beauty);
   });
 
   test('GET /products/:id returns 200', async () => {
@@ -85,7 +100,7 @@ describe('Auth', () => {
   test('register returns 201 and never returns the password', async () => {
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ nom: 'New', email: 'new@test.com', password: 'Password123' });
+      .send({ nom: 'New', email: emailFor('new'), password: 'Password123' });
     expect(res.status).toBe(201);
     expect(JSON.stringify(res.body)).not.toMatch(/password/i);
   });
@@ -100,14 +115,14 @@ describe('Auth', () => {
   test('register returns 409 for a duplicate email', async () => {
     const res = await request(app)
       .post('/api/v1/auth/register')
-      .send({ nom: 'Dup', email: 'new@test.com', password: 'Password123' });
+      .send({ nom: 'Dup', email: emailFor('new'), password: 'Password123' });
     expect(res.status).toBe(409);
   });
 
   test('login returns 200 with a token', async () => {
     const res = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'user@test.com', password: fixturePassword });
+      .send({ email: emailFor('user'), password: fixturePassword });
     expect(res.status).toBe(200);
     expect(res.body.token).toBeDefined();
   });
@@ -115,10 +130,10 @@ describe('Auth', () => {
   test('login returns 401 with the same message for wrong password and unknown email', async () => {
     const wrongPwd = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'user@test.com', password: 'wrongpass1' });
+      .send({ email: emailFor('user'), password: 'wrongpass1' });
     const unknown = await request(app)
       .post('/api/v1/auth/login')
-      .send({ email: 'ghost@test.com', password: 'wrongpass1' });
+      .send({ email: emailFor('ghost'), password: 'wrongpass1' });
     expect(wrongPwd.status).toBe(401);
     expect(unknown.status).toBe(401);
     expect(wrongPwd.body.message).toBe(unknown.body.message);
@@ -126,7 +141,7 @@ describe('Auth', () => {
 });
 
 describe('Products (admin)', () => {
-  const body = { title: 'New item', category: 'beauty', price: 12, stock: 5 };
+  const body = { title: 'New item', category: beauty, price: 12, stock: 5 };
 
   test('POST /products returns 401 without a token', async () => {
     const res = await request(app).post('/api/v1/products').send(body);
@@ -153,13 +168,13 @@ describe('Products (admin)', () => {
     const created = await request(app)
       .post('/api/v1/products')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ title: 'Temp', category: 'beauty', price: 5, stock: 1 });
+      .send({ title: 'Temp', category: beauty, price: 5, stock: 1 });
     const id = created.body._id || created.body.product?._id || created.body.data?._id;
 
     const put = await request(app)
       .put(`/api/v1/products/${id}`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ title: 'Temp 2', category: 'beauty', price: 6, stock: 2 });
+      .send({ title: 'Temp 2', category: beauty, price: 6, stock: 2 });
     expect(put.status).toBe(200);
 
     const del = await request(app)
@@ -224,8 +239,8 @@ describe('Orders', () => {
 
     await request(app)
       .post('/api/v1/auth/register')
-      .send({ nom: 'Other', email: 'other@test.com', password: 'Password123' });
-    const otherToken = await login('other@test.com', 'Password123');
+      .send({ nom: 'Other', email: emailFor('other'), password: 'Password123' });
+    const otherToken = await login(emailFor('other'), 'Password123');
 
     const forbidden = await request(app)
       .get(`/api/v1/orders/${id}`)

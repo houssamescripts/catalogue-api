@@ -12,8 +12,8 @@ router.post(
   '/',
   [
     body('items').isArray({ min: 1 }).withMessage('Panier vide'),
-    body('items.*.productId').isMongoId().withMessage('productId invalide'),
-    body('items.*.quantity').isInt({ min: 1 }).withMessage('Quantité invalide').toInt(),
+    body('items.*.productId').isString().bail().isMongoId().withMessage('productId invalide'),
+    body('items.*.quantity').custom(v => typeof v === 'number' || typeof v === 'string').bail().isInt({ min: 1 }).withMessage('Quantité invalide').toInt(),
   ],
   validate,
   wrap(c.create)

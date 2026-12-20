@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Catalogue Produits • Partie 2",
+    "name": "Catalogue Produits • Partie 3",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     "description": "Utiliser une base de démonstration. Définir adminEmail et adminPassword localement, puis lancer la collection entière dans l’ordre avec le Runner, une seule itération, arrêt sur erreur. Chaque exécution crée un client et une commande qui restent en base. Seul le produit créé pendant le test est supprimé. Les jetons et identifiants sont temporaires."
   },
@@ -407,7 +407,7 @@
       "name": "Recherche, filtre, tri et pagination",
       "request": {
         "method": "GET",
-        "url": "{{baseUrl}}/products?page=1&limit=5&category=demo&q=Catalogue&sort=price",
+        "url": "{{baseUrl}}/products?page=1&limit=5&category=demo&q=Catalogue&sort=price&minPrice=10&maxPrice=15&inStock=true",
         "header": [],
         "auth": {
           "type": "noauth"
@@ -424,6 +424,10 @@
               "  const data = pm.response.json();",
               "  pm.expect(data.page).to.eql(1);",
               "  pm.expect(data.data.length).to.be.within(1,5);",
+              "  data.data.forEach(p => {",
+              "    pm.expect(p.price).to.be.within(10, 15);",
+              "    pm.expect(p.stock).to.be.above(0);",
+              "  });",
               "});"
             ]
           }
@@ -696,6 +700,198 @@
       ]
     },
     {
+      "name": "Publier un avis",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/products/{{productId}}/reviews",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{userToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Excellent\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Publier un avis\", function () {",
+              "  pm.response.to.have.status(201);",
+              "  pm.variables.set(\"reviewId\", pm.response.json().review._id);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lister les avis",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/products/{{productId}}/reviews",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Lister les avis\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().data[0].rating).to.eql(5);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Supprimer mon avis",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/reviews/{{reviewId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{userToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Supprimer mon avis\", function () {",
+              "  pm.response.to.have.status(204);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ajouter un favori",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/users/me/favorites/{{productId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{userToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Ajouter un favori\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().added).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mes favoris",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/users/me/favorites",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{userToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Mes favoris\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().data.map(p => p._id)).to.include(pm.variables.get(\"productId\"));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Retirer un favori",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/users/me/favorites/{{productId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{userToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Retirer un favori\", function () {",
+              "  pm.response.to.have.status(204);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "Supprimer le produit de test",
       "request": {
         "method": "DELETE",
@@ -744,6 +940,121 @@
             "exec": [
               "pm.test(\"Vérifier la suppression • HTTP 404\", function () {",
               "  pm.response.to.have.status(404);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Top 5 clients",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stats/top-customers",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Top 5 clients\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const data = pm.response.json().data;",
+              "  pm.expect(data).to.be.an(\"array\");",
+              "  pm.expect(data.length).to.be.at.most(5);",
+              "  data.forEach(row => {",
+              "    pm.expect(row).to.have.property(\"nom\");",
+              "    pm.expect(row.revenue).to.be.a(\"number\");",
+              "    pm.expect(row).not.to.have.property(\"password\");",
+              "    pm.expect(row).not.to.have.property(\"refreshHash\");",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ventes par catégorie",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stats/sales-by-category",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Ventes par catégorie\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const data = pm.response.json().data;",
+              "  pm.expect(data).to.be.an(\"array\");",
+              "  data.forEach(row => {",
+              "    pm.expect(row).to.have.property(\"category\");",
+              "    pm.expect(row.revenue).to.be.a(\"number\");",
+              "    pm.expect(row).not.to.have.property(\"password\");",
+              "    pm.expect(row).not.to.have.property(\"refreshHash\");",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Revenus mensuels",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stats/monthly-revenue",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Revenus mensuels\", function () {",
+              "  pm.response.to.have.status(200);",
+              "  const data = pm.response.json().data;",
+              "  pm.expect(data).to.be.an(\"array\");",
+              "  data.forEach(row => {",
+              "    pm.expect(row).to.have.property(\"month\");",
+              "    pm.expect(row.revenue).to.be.a(\"number\");",
+              "    pm.expect(row).not.to.have.property(\"password\");",
+              "    pm.expect(row).not.to.have.property(\"refreshHash\");",
+              "  });",
               "});"
             ]
           }

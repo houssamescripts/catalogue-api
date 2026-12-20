@@ -14,16 +14,20 @@ app.use(helmet());
 app.use(cors({
   origin: process.env.CLIENT_URL,
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 app.use(express.json({ limit: '10kb' }));
+app.use(require('./src/middlewares/sanitize'));
 
 app.get('/api/v1/health', (req, res) => res.json({ status: 'OK' }));
 
+app.use('/api/v1', require('./src/routes/reviewRoutes'));
+app.use('/api/v1/users', require('./src/routes/favoriteRoutes'));
 app.use('/api/v1/products', require('./src/routes/productRoutes'));
 app.use('/api/v1/auth', require('./src/routes/authRoutes'));
 app.use('/api/v1/users', require('./src/routes/userRoutes'));
+app.use('/api/v1/stats', require('./src/routes/statsRoutes'));
 app.use('/api/v1/orders', require('./src/routes/orderRoutes'));
 
 // Documentation interactive et contrat OpenAPI au format JSON.

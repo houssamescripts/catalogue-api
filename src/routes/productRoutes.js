@@ -8,8 +8,20 @@ const authorize = require('../middlewares/authorize');
 const { createRules, updateRules } = require('../middlewares/productValidators');
 
 // Public
-router.get('/', wrap(c.list));
+const { query } = require('express-validator');
+const priceBound = name => query(name).optional().isString().bail()
+  .isFloat({ min: 0 }).bail().custom(value => Number.isFinite(Number(value)))
+  .withMessage('Prix non valide');
+
+router.get('/',
+  priceBound('minPrice'), priceBound('maxPrice'),
+  query('fullText').optional().isString().bail().isIn(['true', 'false']),
+  query('inStock').optional().isIn(['true', 'false']).isString(),
+  query(['q', 'category', 'sort']).optional().isString(),
+  validate, wrap(c.list));
 router.get('/categories', wrap(c.categories)); // BEFORE /:id
+router.get('/archived', auth, authorize('admin'), wrap(c.archived));
+router.patch('/:id/restore', auth, authorize('admin'), validateObjectId, wrap(c.restore));
 router.get('/:id', validateObjectId, wrap(c.getOne));
 
 // Admin only

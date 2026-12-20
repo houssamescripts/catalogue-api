@@ -1,39 +1,43 @@
+const { invalidateStats } = require('../statsCache');
 const Product = require('../models/Product');
 const Order = require('../models/Order');
 
 exports.create = async (req, res) => {
-  // merge duplicate productIds
+  // Regrouper les doublons en conservant l'ordre du panier.
   const wanted = new Map();
   for (const { productId, quantity } of req.body.items) {
-    wanted.set(productId, (wanted.get(productId) || 0) + quantity);
+    const id = productId.toLowerCase();
+    wanted.set(id, (wanted.get(id) || 0) + quantity);
   }
 
-  // Toutes les écritures partagent la même session. Une exception annule la commande entière.
-  const order = await Order.db.transaction(async session => {
-    const products = await Product.find({ _id: { $in: [...wanted.keys()] } }).session(session);
-    if (products.length !== wanted.size) {
-      throw Object.assign(new Error('Produit introuvable'), { status: 404 });
-    }
-
-    const items = [];
-    for (const product of products) {
-      const quantity = wanted.get(product.id);
-      const result = await Product.updateOne(
-        { _id: product._id, stock: { $gte: quantity } },
-        { $inc: { stock: -quantity } },
-        { session }
-      );
-      if (result.modifiedCount !== 1) {
-        throw Object.assign(new Error('Stock insuffisant pour "' + product.title + '"'), { status: 400 });
+  const session = await Order.db.startSession();
+  try {
+    const order = await session.withTransaction(async () => {
+      // La transaction peut être rejouée en cas de conflit entre deux clients.
+      const items = [];
+      for (const [id, quantity] of wanted) {
+        const product = await Product.findOneAndUpdate(
+          { _id: id, deletedAt: null, stock: { $gte: quantity } },
+          { $inc: { stock: -quantity } },
+          { session, returnDocument: 'before', projection: { title: 1, price: 1 } }
+        );
+        if (!product) {
+          const existing = await Product.findOne({ _id: id, deletedAt: null }).select('title').session(session);
+          if (!existing) throw Object.assign(new Error('Produit introuvable'), { status: 404 });
+          throw Object.assign(new Error('Stock insuffisant pour "' + existing.title + '"'), { status: 400 });
+        }
+        items.push({ product: product._id, title: product.title, price: product.price, quantity });
       }
-      items.push({ product: product._id, title: product.title, price: product.price, quantity });
-    }
 
-    const total = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
-    const [created] = await Order.create([{ user: req.user.id, items, total }], { session });
-    return created;
-  });
-  res.status(201).json({ order });
+      const total = Math.round(items.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
+      const [created] = await Order.create([{ user: req.user.id, items, total }], { session });
+      return created;
+    });
+    invalidateStats(); // Uniquement après validation de la transaction.
+    res.status(201).json({ order });
+  } finally {
+    await session.endSession();
+  }
 };
 
 exports.list = async (req, res) => {

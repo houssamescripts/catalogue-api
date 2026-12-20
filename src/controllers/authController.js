@@ -1,4 +1,5 @@
 const bcrypt = require('bcrypt');
+const { bcryptCost } = require('../config/password');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
@@ -18,7 +19,7 @@ async function issueSession(filter, res) {
   const secret = randomBytes(32).toString('hex');
   const user = await User.findOneAndUpdate(filter, {
     $set: { refreshHash: digest(secret), refreshUntil: new Date(Date.now() + lifetime) },
-  }, { new: true });
+  }, { returnDocument: 'after' });
   res.set('Cache-Control', 'no-store');
   if (!user) return res.status(401).json({ message: 'Session expirée' });
   const token = signToken(user);
@@ -50,18 +51,18 @@ const publicUser = (u) => ({ id: u._id, nom: u.nom, email: u.email, role: u.role
 
 exports.register = async (req, res) => {
   const { nom, email, password } = req.body; // role is never read from the body
-  if (await User.findOne({ email: email.toLowerCase() })) {
+  if (await User.findOne({ email: String(email).toLowerCase() })) {
     return res.status(409).json({ message: 'Email déjà utilisé' });
   }
-  const hash = await bcrypt.hash(password, 10);
+  const hash = await bcrypt.hash(String(password), bcryptCost);
   const user = await User.create({ nom, email, password: hash });
   res.status(201).json({ user: publicUser(user) });
 };
 
 exports.login = async (req, res) => {
   const { email, password } = req.body;
-  const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
-  const ok = user && (await bcrypt.compare(password, user.password));
+  const user = await User.findOne({ email: String(email).toLowerCase() }).select('+password');
+  const ok = user && (await bcrypt.compare(String(password), user.password));
   // same message for unknown email and wrong password
   if (!ok) return res.status(401).json({ message: 'Identifiants incorrects' });
   return issueSession({ _id: user._id }, res);

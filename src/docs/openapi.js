@@ -19,7 +19,7 @@ const product = {
   title: { ...text, minLength: 1, example: 'Carnet A5' },
   category: { ...text, minLength: 1, example: 'papeterie' },
   price, stock: { type: 'integer', minimum: 0, example: 10 },
-  description: text, thumbnail: text, rating: { type: 'number', minimum: 0, maximum: 5 },
+  description: text, thumbnail: text,
 };
 const order = {
   _id: id, ...timestamps,
@@ -34,7 +34,8 @@ const schemas = {
     ['nom', 'email', 'password']),
   Connexion: object({ email, password }, ['email', 'password']),
   Profil: object({ id, ...user }),
-  Produit: object({ _id: id, ...product, ...timestamps }),
+  Produit: object({ _id: id, ...product, ...timestamps, rating: { type: 'number' }, ratingCount: { type: 'integer' }, deletedAt: { type: 'string', format: 'date-time', nullable: true } }),
+  NouvelAvis: object({ rating: { type: 'integer', minimum: 1, maximum: 5 }, comment: { ...text, maxLength: 500 } }, ['rating']),
   NouveauProduit: object(product, ['title', 'category', 'price', 'stock']),
   Modification: object(product),
   Catalogue: object({
@@ -119,6 +120,64 @@ module.exports = {
         responses: { 200: response('Profil connecté', profile), 401: unauthorized },
       },
     },
+    '/stats/top-customers': {
+      get: {
+        tags: ['Statistiques'], summary: 'Les cinq clients ayant le plus dépensé (admin)', security: auth,
+        responses: { ...adminErrors, 200: response('Commandes payées ou expédiées', object({
+          data: { ...array(object({ userId: id, nom: text, orderCount: quantity, revenue: price })), maxItems: 5 },
+        })) },
+      },
+    },
+    '/stats/sales-by-category': {
+      get: {
+        tags: ['Statistiques'], summary: 'Chiffre d’affaires par catégorie (admin)', security: auth,
+        responses: { ...adminErrors, 200: response('Montants au prix de vente', object({
+          data: array(object({ category: text, revenue: price })),
+        })) },
+      },
+    },
+    '/stats/monthly-revenue': {
+      get: {
+        tags: ['Statistiques'], summary: 'Chiffre d’affaires mensuel (admin)', security: auth,
+        parameters: [query('year', { type: 'integer', minimum: 1000, maximum: 9999 }, 'Année UTC facultative')],
+        responses: { ...adminErrors, 400: invalid, 200: response('Mois avec ventes', object({
+          data: array(object({ month: { ...text, example: '2026-01' }, revenue: price, orderCount: quantity })),
+        })) },
+      },
+    },
+    '/products/{id}/reviews': {
+      parameters: byId,
+      get: {
+        tags: ['Avis'], summary: 'Lister les avis du produit',
+        parameters: [query('limit', { type: 'integer', minimum: 1, default: 10 }, 'Plafond de 50'),
+          query('cursor', id, 'Dernier avis reçu')],
+        responses: { 200: response('Avis par identifiant décroissant', object({
+          data: array(object({ _id: id, user: object({ _id: id, nom: text }), rating: { type: 'integer' },
+            comment: text, createdAt: timestamps.createdAt })), nextCursor: { ...id, nullable: true },
+        })), 400: invalid, 404: missing },
+      },
+      post: {
+        tags: ['Avis'], summary: 'Publier un avis', security: auth, requestBody: body('NouvelAvis'),
+        responses: { 201: response('Avis publié', object({ review: object({ _id: id, user: id, product: id,
+          rating: { type: 'integer' }, comment: text, ...timestamps }) })), 400: invalid,
+          401: unauthorized, 404: missing, 409: error('Avis déjà publié') },
+      },
+    },
+    '/reviews/{id}': {
+      delete: { tags: ['Avis'], summary: 'Supprimer un avis (auteur ou admin)', security: auth, parameters: byId,
+        responses: { 204: response('Avis supprimé'), 400: invalid, ...adminErrors, 404: error('Avis introuvable') } },
+    },
+    '/users/me/favorites': {
+      get: { tags: ['Favoris'], summary: 'Lister mes favoris', security: auth,
+        responses: { 200: response('Mes favoris', object({ data: array(object({ _id: id, title: text, price, thumbnail: text })) })), 401: unauthorized } },
+    },
+    '/users/me/favorites/{productId}': {
+      parameters: [{ ...byId[0], name: 'productId' }],
+      post: { tags: ['Favoris'], summary: 'Ajouter un produit sans doublon', security: auth,
+        responses: { 200: response('Résultat', object({ added: { type: 'boolean' } })), 400: invalid, 401: unauthorized, 404: missing } },
+      delete: { tags: ['Favoris'], summary: 'Retirer un produit', security: auth,
+        responses: { 204: response('Favori retiré'), 400: invalid, 401: unauthorized } },
+    },
     '/products': {
       get: {
         tags: ['Produits'], summary: 'Rechercher, filtrer et trier les produits',
@@ -126,10 +185,14 @@ module.exports = {
           query('page', { type: 'integer', minimum: 1, default: 1 }, 'Numéro de page'),
           query('limit', { type: 'integer', minimum: 1, maximum: 50, default: 12 }, 'Produits par page'),
           query('category', text, 'Catégorie exacte, par exemple beauty'),
-          query('q', text, 'Texte recherché dans le titre, sans distinction de casse'),
-          query('sort', { ...text, enum: ['price', '-price', 'rating', '-rating'] }, 'Le préfixe - indique un ordre décroissant. Par défaut, les plus récents en premier.'),
+          query('minPrice', { type: 'number', minimum: 0 }, 'Prix minimum inclus'),
+          query('maxPrice', { type: 'number', minimum: 0 }, 'Prix maximum inclus'),
+          query('inStock', { type: 'boolean' }, 'Si vrai, stock strictement positif'),
+          query('q', text, 'Recherche dans le titre par défaut. Obligatoire en mode plein texte.'),
+          query('fullText', { type: 'boolean', default: false }, 'Recherche dans le titre et la description, par pertinence sauf tri explicite.'),
+          query('sort', { ...text, enum: ['price', '-price', 'rating', '-rating'] }, 'Le préfixe - indique un ordre décroissant. Hors recherche plein texte, les plus récents en premier par défaut.'),
         ],
-        responses: { 200: response('Page du catalogue', ref('Catalogue')) },
+        responses: { 200: response('Page du catalogue', ref('Catalogue')), 400: invalid },
       },
       post: {
         tags: ['Produits'], summary: 'Ajouter un produit (admin)', security: auth,
@@ -141,6 +204,21 @@ module.exports = {
       get: {
         tags: ['Produits'], summary: 'Lister les catégories sans doublons',
         responses: { 200: response('Catégories triées', array(text)) },
+      },
+    },
+    '/products/archived': {
+      get: {
+        tags: ['Produits'], summary: 'Lister les produits archivés (admin)', security: auth,
+        parameters: [query('page', { type: 'integer', minimum: 1 }, 'Page'),
+          query('limit', { type: 'integer', minimum: 1, maximum: 50 }, 'Taille de page')],
+        responses: { 200: response('Archives', ref('Catalogue')), ...adminErrors },
+      },
+    },
+    '/products/{id}/restore': {
+      parameters: byId,
+      patch: {
+        tags: ['Produits'], summary: 'Restaurer un produit archivé (admin)', security: auth,
+        responses: { 200: response('Produit restauré', ref('Produit')), 400: invalid, 404: missing, ...adminErrors },
       },
     },
     '/products/{id}': {
@@ -156,8 +234,8 @@ module.exports = {
         responses: { 200: response('Produit modifié', ref('Produit')), 400: invalid, ...adminErrors, 404: missing },
       },
       delete: {
-        tags: ['Produits'], summary: 'Supprimer un produit (admin)', security: auth,
-        responses: { 204: response('Produit supprimé, sans contenu'), 400: invalid, ...adminErrors, 404: missing },
+        tags: ['Produits'], summary: 'Archiver un produit (admin)', security: auth,
+        responses: { 204: response('Produit archivé, sans contenu'), 400: invalid, ...adminErrors, 404: missing },
       },
     },
     '/orders': {
